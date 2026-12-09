@@ -25,6 +25,9 @@ if (!S.dice) S.dice = {};
 if (S.sound === undefined) S.sound = true;
 if (S.voice === undefined) S.voice = true;
 if (S.askMove === undefined) S.askMove = true;
+/* Backing a come bet by hand every time it travels is bookkeeping, not a
+   decision, so the table does it unless you say otherwise. */
+if (S.autoOdds === undefined) S.autoOdds = true;
 if (!S.stats) S.stats = freshStats();
 ['hands','longest','points','sevenOuts','best','worst','won','lost'].forEach(function (k) {
   if (S.stats[k] === undefined) S.stats[k] = 0;
@@ -514,6 +517,12 @@ function render() {
   $('keepCome').title = S.keepCome
     ? 'A come bet that hits rides again in the Come box, and its odds ride with it'
     : 'A come bet that hits comes back to your bankroll, odds and all';
+  $('autoOdds').setAttribute('aria-pressed', !!S.autoOdds);
+  $('autoOdds').textContent = S.autoOdds ? 'Odds: Auto' : 'Odds: By hand';
+  $('autoOdds').title = S.autoOdds
+    ? 'Come bets are backed with odds the moment they travel to a number, at '
+      + (S.oddsX ? S.oddsX + 'x' : 'full odds') + ', paid out of your bankroll'
+    : 'You put the odds up on each come bet yourself';
   $('offMode').setAttribute('aria-pressed', offMode);
   $('offMode').textContent = offMode ? 'Turning on/off' : 'Turn on/off';
   var w = T().working;
@@ -657,6 +666,7 @@ function clickBet(k, forceRemove) {
   var a = C.add(t, k, c);
   if (!a.ok) return toast(a.reason);
   S.bank -= a.added;
+  rememberOddsMult(t, k);
   if (a.capped) toast(a.capped + ' · ' + money(a.added) + ' added');
   else if (a.added < S.chip) toast('Added your last ' + money(a.added));
   chipClick();
@@ -727,6 +737,46 @@ function sparkles(n) {
   return h;
 }
 
+/* ---------------- odds that go back up on their own ----------------
+   A come bet travels to a number bare, and backing it by hand every single
+   time is the one piece of bookkeeping the table can do for you. This puts
+   the odds up the moment the bet lands, out of the bankroll, which is why a
+   number that just hit reads as the win less whatever the odds cost to
+   reinstate. It never bets more than the multiple you have been using, never
+   more than the table allows, and never more than you have. */
+function tableMult(n) { var o = C.MODES[S.mode].odds; return o[n] || 0; }
+function oddsMult(n) {
+  var want = S.oddsX || tableMult(n);
+  return Math.min(want, tableMult(n));
+}
+/* Whatever multiple you last backed a come bet at is the one it uses. */
+function rememberOddsMult(t, k) {
+  if (!/^comeOdds:/.test(k)) return;
+  var n = +k.split(':')[1], flat = C.amt(t, 'comeOn:' + n);
+  if (!flat) return;
+  var x = C.amt(t, k) / flat;
+  if (x > 0) { S.oddsX = Math.min(Math.round(x * 100) / 100, tableMult(n)); }
+}
+function autoOdds() {
+  if (!S.autoOdds) return null;
+  var t = T(), spent = 0, nums = [], short = false;
+  C.MODES[S.mode].points.forEach(function (n) {
+    var flat = C.amt(t, 'comeOn:' + n);
+    if (!flat) return;
+    var k = 'comeOdds:' + n;
+    var want = Math.min(Math.round(flat * oddsMult(n)), C.maxFor(t, k)) - C.amt(t, k);
+    if (want <= 0) return;
+    var room = Math.min(want, S.bank - spent);
+    if (room < want) short = true;
+    if (room < 100) return;
+    var a = C.add(t, k, room);
+    if (a.ok && a.added) { spent += a.added; nums.push(n); }
+  });
+  if (!spent) return null;
+  S.bank -= spent;
+  return { spent: spent, nums: nums, short: short };
+}
+
 function openKeep() {
   var d = $('keepDlg'); if (!d) return;
   if (d.showModal) d.showModal(); else d.setAttribute('open', '');
@@ -782,6 +832,9 @@ function doRoll() {
     t.keepCome = !!S.keepCome;
     var res = C.roll(t, d1, d2);
     S.bank += res.back;
+    /* after the bets have been settled and the come bet has travelled, so a
+       number that just came through is backed again on the same roll */
+    var auto = autoOdds();
     var st = S.stats;
     st.n++; st.totals[res.s]++; st.faces[d1]++; st.faces[d2]++;
     if (res.net > st.best) st.best = res.net;
@@ -802,6 +855,9 @@ function doRoll() {
     if (res.oddsBack && res.oddsBack.amount) {
       toast('Odds back up on ' + res.oddsBack.n + ' · ' + money(res.oddsBack.amount)
         + (res.oddsBack.refund ? ' · ' + money(res.oddsBack.refund) + ' over the limit returned' : ''));
+    } else if (auto) {
+      toast('Odds on ' + auto.nums.join(' and ') + ' · ' + money(auto.spent)
+        + (auto.short ? ' · all your bankroll would cover' : ''));
     }
     if (!res.handOver && C.MILESTONES.indexOf(res.hand) >= 0) hype(res.hand);
     if (res.pointBefore === null && res.pointAfter !== null && pointBets(t, res.pointAfter).length) {
@@ -849,6 +905,14 @@ $('statsClose').addEventListener('click', function () { var d = $('statsDlg'); i
 $('keepYes').addEventListener('click', function () { setKeepCome(true); });
 $('keepNo').addEventListener('click', function () { setKeepCome(false); });
 $('keepCome').addEventListener('click', function () { setKeepCome(!S.keepCome); });
+$('autoOdds').addEventListener('click', function () {
+  S.autoOdds = !S.autoOdds;
+  var auto = S.autoOdds ? autoOdds() : null;
+  save(); render();
+  toast(S.autoOdds
+    ? 'Come bets get their odds automatically' + (auto ? ' · ' + money(auto.spent) + ' up now' : '')
+    : 'Put the odds up yourself');
+});
 $('offMode').addEventListener('click', function () { offMode = !offMode; if (offMode) removeMode = false; render(); });
 $('workMode').addEventListener('click', function () {
   var t = T();
