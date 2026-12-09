@@ -90,7 +90,7 @@
     return Math.round(HAND_ODDS[200] / Math.pow(0.862474, n - 200));
   }
 
-  function newTable(mode) { return { mode: mode, point: null, bets: {}, atsHits: [], rolls: [], working: false, off: {}, on: {}, hand: 0, comeOddsHeld: 0 }; }
+  function newTable(mode) { return { mode: mode, point: null, bets: {}, atsHits: [], rolls: [], working: false, off: {}, on: {}, hand: 0, comeOddsHeld: 0, comeOddsState: null }; }
 
   /* Is this bet live on the next roll?
      Every place, buy, lay, hardway and come-odds bet carries its own setting:
@@ -268,11 +268,21 @@
   function roll(t, d1, d2) {
     var s = d1 + d2, hard = d1 === d2, on = t.point !== null, m = MODES[t.mode], B = t.bets;
     var ev = [], back = 0, pointBefore = t.point, kept = 0, heldOdds = 0, oddsBack = null;
+    var heldState = t.comeOddsState || null;
     /* A hand is every roll one shooter makes, and it ends only on a seven out.
        The mean is 8.53 rolls, so a long one is worth noticing. */
     t.hand = (t.hand || 0) + 1;
     function has(k) { return B[k] > 0; }
     function live(k) { return isWorking(t, k); }
+    /* A bet's working setting belongs to the number it is sitting on, so it
+       has to travel with the odds rather than being left behind on the old
+       key, where the next bet to land there would inherit it. */
+    function takeState(k) {
+      var st = betState(t, k);
+      if (t.off) delete t.off[k];
+      if (t.on) delete t.on[k];
+      return st === 'auto' ? null : st;
+    }
     function win(k, profit, keep) {
       back += profit + (keep ? 0 : B[k]);
       ev.push({ k: k, r: 'win', net: profit, keep: !!keep });
@@ -346,7 +356,20 @@
             kept += flat;
           } else win(ck, B[ck], false);
           if (has(co)) {
-            if (!live(co)) giveBack(co, 'odds were off');
+            if (!live(co)) {
+              /* Odds that were off win nothing, but if the flat is riding they
+                 ride with it rather than coming down: a come-out roll should
+                 not be the thing that quietly strips the odds off a bet the
+                 player has set to stay up. The stake is held and goes back up
+                 on whatever number the bet travels to, exactly as working odds
+                 do, so no money moves either way. */
+              if (t.keepCome) {
+                ev.push({ k: co, r: 'push', net: 0, keep: true, kept: true, why: 'odds were off, riding on' });
+                heldOdds += B[co];
+                heldState = takeState(co);
+                delete B[co];
+              } else { takeState(co); giveBack(co, 'odds were off'); }
+            }
             else if (t.keepCome) {
               /* The odds ride with the flat. Their profit is paid and the
                  stake is held until the bet travels to its next number,
@@ -355,12 +378,13 @@
               back += oprofit;
               ev.push({ k: co, r: 'win', net: oprofit, keep: true, kept: true });
               heldOdds += B[co];
+              heldState = takeState(co);
               delete B[co];
-            } else win(co, mul(B[co], TRUE[n]), false);
+            } else { takeState(co); win(co, mul(B[co], TRUE[n]), false); }
           }
         } else if (s === 7) {
           lose(ck);
-          if (has(co)) { if (live(co)) lose(co); else giveBack(co, 'odds were off'); }
+          if (has(co)) { var wasLive = live(co); takeState(co); if (wasLive) lose(co); else giveBack(co, 'odds were off'); }
         }
       }
       if (has(dk)) {
@@ -383,7 +407,13 @@
       t.comeOddsHeld = 0;
       var cap = (B['comeOn:' + n] || 0) * oddsX(t, n);
       var put = Math.min(held, cap);
-      if (put > 0) B['comeOdds:' + n] = (B['comeOdds:' + n] || 0) + put;
+      if (put > 0) {
+        B['comeOdds:' + n] = (B['comeOdds:' + n] || 0) + put;
+        /* whatever the player had set them to goes up with them */
+        if (heldState) setState(t, 'comeOdds:' + n, heldState);
+        heldState = null;
+        t.comeOddsState = null;
+      }
       if (held - put > 0) {
         back += held - put;
         ev.push({ k: 'comeOdds:' + n, r: 'push', net: 0, why: 'over the odds limit on ' + n });
@@ -407,6 +437,7 @@
       back += t.comeOddsHeld;
       ev.push({ k: 'come', r: 'push', net: 0, why: 'odds came down with the bet' });
       t.comeOddsHeld = 0;
+      t.comeOddsState = heldState = null;
     }
     if (has('dc')) {
       if (s === 2 || s === 3) win('dc', B.dc, false);
@@ -459,6 +490,7 @@
     var net = ev.reduce(function (a, e) { return a + e.net; }, 0);
     if (kept) B.come = (B.come || 0) + kept;
     if (heldOdds) t.comeOddsHeld = (t.comeOddsHeld || 0) + heldOdds;
+    t.comeOddsState = (t.comeOddsHeld || 0) > 0 ? heldState : null;
     var handOver = pointBefore !== null && s === 7, handLength = t.hand;
     if (handOver) t.hand = 0;
     var pointMade = pointBefore !== null && s === pointBefore;

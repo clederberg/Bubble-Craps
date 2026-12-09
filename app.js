@@ -511,6 +511,9 @@ function render() {
   $('removeMode').textContent = removeMode ? 'Taking down' : 'Take down';
   $('keepCome').setAttribute('aria-pressed', !!S.keepCome);
   $('keepCome').textContent = S.keepCome ? 'Come bets: Stay up' : 'Come bets: Back';
+  $('keepCome').title = S.keepCome
+    ? 'A come bet that hits rides again in the Come box, and its odds ride with it'
+    : 'A come bet that hits comes back to your bankroll, odds and all';
   $('offMode').setAttribute('aria-pressed', offMode);
   $('offMode').textContent = offMode ? 'Turning on/off' : 'Turn on/off';
   var w = T().working;
@@ -733,7 +736,7 @@ function setKeepCome(on) {
   S.keepCome = !!on;
   askedKeepCome = true;
   save(); render(); closeKeep();
-  toast(on ? 'Come bets stay up when they hit' : 'Come bets come back when they hit');
+  toast(on ? 'Come bets and their odds stay up when they hit' : 'Come bets come back when they hit');
 }
 function statsHTML() {
   var st = S.stats;

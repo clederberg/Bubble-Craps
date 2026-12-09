@@ -395,6 +395,35 @@ for (const mode of ['craps','crapless']) { const t=C.newTable(mode); let bank=1e
   eq(r.back, 2000, 'the rest comes back');
   eq(r.oddsBack.refund, 2000, 'and the roll says so');
 
+  /* A come-out roll must not strip the odds off a bet that is set to ride.
+     They win nothing, since they were off, but they go back up with the flat. */
+  t = setup({ 'comeOn:6': 1000, 'comeOdds:6': 5000 });
+  t.point = null;
+  eq(C.betState(t, 'comeOdds:6'), 'auto', 'come odds sit off on the come-out by default');
+  r = C.roll(t, 3, 3);
+  eq(r.back, 1000, 'the flat profit is paid and the off odds win nothing');
+  eq(t.comeOddsHeld, 5000, 'the odds stake rides instead of coming down');
+  r = C.roll(t, 4, 5);
+  eq([C.amt(t, 'comeOn:9'), C.amt(t, 'comeOdds:9')], [1000, 5000], 'both go back up on the new number');
+
+  // with the setting off they come back the way they always did
+  t = setup({ 'comeOn:6': 1000, 'comeOdds:6': 5000 }); t.point = null; t.keepCome = false;
+  r = C.roll(t, 3, 3);
+  eq(r.back, 1000 + 1000 + 5000, 'flat, its profit and the off odds all come back');
+  eq(t.comeOddsHeld, 0, 'nothing is held');
+
+  /* The working setting belongs to the bet, so it travels with the odds and
+     is not left behind for the next bet to land on that number to inherit. */
+  t = setup({ 'comeOn:6': 1000, 'comeOdds:6': 5000 });
+  C.setState(t, 'comeOdds:6', 'off');
+  C.roll(t, 3, 3); C.roll(t, 4, 5);
+  eq(C.betState(t, 'comeOdds:9'), 'off', 'odds turned off ride as off');
+  eq(t.off['comeOdds:6'], undefined, 'and the old number is left clean');
+  t = setup({ 'comeOn:6': 1000, 'comeOdds:6': 5000 });
+  C.setState(t, 'comeOdds:6', 'working');
+  C.roll(t, 3, 3); C.roll(t, 4, 5);
+  eq(C.betState(t, 'comeOdds:9'), 'working', 'odds set working ride as working');
+
   // held odds with nothing left to attach to come back
   t = setup({ 'comeOn:6': 1000, 'comeOdds:6': 5000 });
   C.roll(t, 3, 3);
@@ -445,7 +474,10 @@ for (const mode of ['craps','crapless']) { const t=C.newTable(mode); let bank=1e
         const oddsLive = was.point !== null;          // come odds sit off on the come-out
         if (s === num) {
           want += flat + (was.keep ? 0 : flat);
-          if (odds) want += oddsLive ? times(odds, TR[num]) + (was.keep ? 0 : odds) : odds;
+          /* Odds that were off win nothing. They come back when the flat
+             comes back, and ride with it when the flat rides. */
+          if (odds) want += oddsLive ? times(odds, TR[num]) + (was.keep ? 0 : odds)
+            : (was.keep ? 0 : odds);
         } else if (s === 7 && odds && !oddsLive) want += odds;
       }
       const box = was.bets.come || 0;
