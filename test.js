@@ -454,14 +454,48 @@ for (const mode of ['craps','crapless']) { const t=C.newTable(mode); let bank=1e
   eq(C.add(t, 'comeOdds:8', 5000).ok, true, 'it takes the full five times odds');
   eq(C.add(t, 'comeOdds:8', 100).ok, false, 'and no more than that');
   let r = C.roll(t, 4, 4);
-  eq(r.back, 1000 + 1000 + 5000 + 6000, 'the 8 pays the flat 1:1 and the odds 6:5');
-  eq(t.bets, {}, 'and the bet is off the number');
-  eq(t.put['8'], undefined, 'nothing there was put by hand any more');
+  eq(r.back, 1000 + 6000, 'the 8 pays the flat 1:1 and the odds 6:5, profit only');
+  eq(t.bets, { 'comeOn:8': 1000, 'comeOdds:8': 5000 },
+    'and the bet stays on the number it was put on, the way a place bet does');
+  eq(t.put['8'], 1000, 'and it is still yours to take down');
+
+  /* It stays whatever the Come setting says, because it is not a come bet.
+     A come bet is a bet on the box that happens to be parked on a number; a
+     put was made on that number on purpose. */
+  [true, false].forEach(function (keep) {
+    const tt = setup(); tt.keepCome = keep;
+    C.add(tt, 'comeOn:8', 1000); C.add(tt, 'comeOdds:8', 5000);
+    const rr = C.roll(tt, 4, 4);
+    eq(rr.back, 7000, 'a put pays its profit with Stay up ' + (keep ? 'on' : 'off'));
+    eq(tt.bets, { 'comeOn:8': 1000, 'comeOdds:8': 5000 }, 'and stays either way');
+  });
+
+  /* Both on the same number at once: the put half stays, the come half does
+     whatever the setting says, and the odds split the way the flat does. */
+  t = setup(); t.keepCome = true; t.bets = { come: 1000 };
+  C.roll(t, 4, 4);                                  // the come bet travels to the 8
+  C.add(t, 'comeOn:8', 1000);                       // and a put goes on beside it
+  C.add(t, 'comeOdds:8', 10000);                    // $100 behind the $20 flat
+  r = C.roll(t, 4, 4);                              // the 8 again
+  eq(r.back, 2000 + 12000, 'the whole flat pays 1:1 and the whole odds 6:5');
+  eq(C.amt(t, 'comeOn:8'), 1000, 'the put half stays on the number');
+  eq(C.amt(t, 'comeOdds:8'), 5000, 'with its half of the odds');
+  eq(t.bets.come, 1000, 'the come half rides in the box');
+  eq(t.comeOddsHeld, 5000, 'and its half of the odds is held for the next number');
+  eq(t.put['8'], 1000, 'the put is still the part you can take down');
+
+  t = setup(); t.keepCome = false; t.bets = { come: 1000 };
+  C.roll(t, 4, 4);
+  C.add(t, 'comeOn:8', 1000); C.add(t, 'comeOdds:8', 10000);
+  r = C.roll(t, 4, 4);
+  eq(r.back, 2000 + 12000 + 1000 + 5000, 'with Stay up off the come half comes back too');
+  eq(t.bets, { 'comeOn:8': 1000, 'comeOdds:8': 5000 }, 'and only the put is left');
 
   t = setup(); C.add(t, 'comeOn:8', 1000); C.add(t, 'comeOdds:8', 5000);
   r = C.roll(t, 3, 4);
   eq(r.back, 0, 'a seven takes the flat and the odds');
   eq(t.bets, {}, 'leaving the number bare');
+  eq(t.put['8'], undefined, 'and nothing there to take down');
 
   // a put can come down. a come bet that travelled cannot.
   t = setup(); t.bets = { come: 1000 };
@@ -492,16 +526,29 @@ for (const mode of ['craps','crapless']) { const t=C.newTable(mode); let bank=1e
 
   // money is never created: a put is funded, paid and settled like any bet
   const die = () => 1 + Math.floor(Math.random() * 6);
-  for (let i = 0; i < 4000; i++) {
-    const tt = C.newTable('craps'); tt.point = 6;
-    let bank = 1000000;
+  for (let g = 0; g < 1500; g++) {
+    const tt = C.newTable('craps'); tt.point = 6; tt.keepCome = Math.random() < 0.5;
+    let bank = 10000000;
     const n = C.MODES.craps.points[Math.floor(Math.random() * 6)];
     const a = C.add(tt, 'comeOn:' + n, 1000); bank -= a.added;
     const o = C.add(tt, 'comeOdds:' + n, 1000 * Math.ceil(Math.random() * 5)); bank -= o.added;
-    const total = bank + C.onTable(tt);
-    const rr = C.roll(tt, die(), die());
-    bank += rr.back;
-    eq(bank + C.onTable(tt) - total, rr.net, 'a put bet conserves the money on the table');
+    if (Math.random() < 0.4) { const cb = C.add(tt, 'come', 1000); bank -= cb.added; }
+    /* run it until the seven, so a put that keeps getting hit is walked too */
+    for (let i = 0; i < 25; i++) {
+      if (Math.random() < 0.25) {
+        const extra = C.add(tt, 'comeOn:' + n, 1000);
+        if (extra.ok) bank -= extra.added;
+      }
+      const total = bank + C.onTable(tt);
+      const rr = C.roll(tt, die(), die());
+      bank += rr.back;
+      eq(bank + C.onTable(tt) - total, rr.net, 'a put bet conserves the money on the table');
+      /* what the table says is yours to take down is really there */
+      Object.keys(tt.put || {}).forEach(function (k) {
+        eq(tt.put[k] <= C.amt(tt, 'comeOn:' + k), true,
+          'the removable part is never more than what is on the number');
+      });
+    }
   }
 }
 

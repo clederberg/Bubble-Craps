@@ -380,48 +380,54 @@
     // Come / Don't Come bets already sitting on numbers
     m.points.forEach(function (n) {
       var ck = 'comeOn:' + n, co = 'comeOdds:' + n, dk = 'dcOn:' + n, dO = 'dcOdds:' + n;
-      if (has(ck) && (s === n || s === 7) && t.put) delete t.put[n];
+      /* A number can be carrying two different bets at once: a come bet that
+         travelled here, and a put bet made on it by hand. They pay the same,
+         but they do not behave the same when the number comes through. A come
+         bet is a bet on the come box that happens to be parked here, so it
+         rides or comes back as the Come setting says. A put bet was made on
+         this number on purpose, so it is paid and left exactly where it is,
+         the way a place bet is. */
       if (has(ck)) {
         if (s === n) {
-          /* Keep it up: the flat rides again in the Come box instead of coming
-             back to you. Self-funding, so the bankroll only sees the profit. */
-          if (t.keepCome) {
-            var flat = B[ck];
-            back += flat;
-            ev.push({ k: ck, r: 'win', net: flat, keep: true, kept: true });
-            delete B[ck];
-            /* Held back until the come box has been read, so the bet rides on
-               the next roll rather than travelling again on this one. */
-            kept += flat;
-          } else win(ck, B[ck], false);
-          if (has(co)) {
-            if (!live(co)) {
-              /* Odds that were off win nothing, but if the flat is riding they
-                 ride with it rather than coming down: a come-out roll should
-                 not be the thing that quietly strips the odds off a bet the
-                 player has set to stay up. The stake is held and goes back up
-                 on whatever number the bet travels to, exactly as working odds
-                 do, so no money moves either way. */
-              if (t.keepCome) {
-                ev.push({ k: co, r: 'push', net: 0, keep: true, kept: true, why: 'odds were off, riding on' });
-                heldOdds += B[co];
-                heldState = takeState(co);
-                delete B[co];
-              } else { takeState(co); giveBack(co, 'odds were off'); }
+          var flatAll = B[ck];
+          var putFlat = Math.min((t.put && t.put[n]) || 0, flatAll);
+          var comeFlat = flatAll - putFlat;
+          var oddsAll = B[co] || 0;
+          var oddsLive = oddsAll > 0 && live(co);
+          var oddsState = oddsAll > 0 ? betState(t, co) : 'auto';
+          /* the odds sit behind the whole flat, so they split the way it does */
+          var putOdds = flatAll > 0 ? Math.round(oddsAll * putFlat / flatAll) : 0;
+          var comeOdds = oddsAll - putOdds;
+
+          /* The flat pays 1:1 on all of it. What comes back is only the part
+             that is leaving the number. */
+          back += flatAll + (t.keepCome ? 0 : comeFlat);
+          ev.push({ k: ck, r: 'win', net: flatAll,
+            keep: putFlat > 0 || !!t.keepCome, kept: putFlat > 0 || !!t.keepCome });
+          delete B[ck];
+          if (putFlat > 0) B[ck] = putFlat;
+          if (comeFlat > 0 && t.keepCome) kept += comeFlat;
+
+          if (oddsAll > 0) {
+            delete B[co];
+            if (putOdds > 0) B[co] = putOdds;        /* stays behind the put */
+            if (oddsLive) {
+              back += mul(oddsAll, TRUE[n]);
+              ev.push({ k: co, r: 'win', net: mul(oddsAll, TRUE[n]), keep: true, kept: true });
+            } else {
+              ev.push({ k: co, r: 'push', net: 0, keep: true, kept: true,
+                why: t.keepCome || putOdds > 0 ? 'odds were off, staying up' : 'odds were off' });
             }
-            else if (t.keepCome) {
-              /* The odds ride with the flat. Their profit is paid and the
-                 stake is held until the bet travels to its next number,
-                 since odds cannot sit in the Come box on their own. */
-              var oprofit = mul(B[co], TRUE[n]);
-              back += oprofit;
-              ev.push({ k: co, r: 'win', net: oprofit, keep: true, kept: true });
-              heldOdds += B[co];
-              heldState = takeState(co);
-              delete B[co];
-            } else { takeState(co); win(co, mul(B[co], TRUE[n]), false); }
+            /* the come share rides with its flat, or comes back with it */
+            if (comeOdds > 0) {
+              if (t.keepCome) { heldOdds += comeOdds; heldState = oddsState === 'auto' ? null : oddsState; }
+              else back += comeOdds;
+            }
+            /* nothing of them left here, so the setting does not stay behind */
+            if (!B[co]) { if (t.off) delete t.off[co]; if (t.on) delete t.on[co]; }
           }
         } else if (s === 7) {
+          if (t.put) delete t.put[n];
           lose(ck);
           if (has(co)) { var wasLive = live(co); takeState(co); if (wasLive) lose(co); else giveBack(co, 'odds were off'); }
         }
