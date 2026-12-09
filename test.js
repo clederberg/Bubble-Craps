@@ -433,6 +433,78 @@ for (const mode of ['craps','crapless']) { const t=C.newTable(mode); let bank=1e
   eq(r.back, 5000, 'they come back instead');
 }
 
+/* ---- put bets ------------------------------------------------------------
+   A put bet is the wager a come bet becomes once it has travelled, made
+   straight onto the number. It wins even money if the number comes before a
+   seven, it takes full odds, and unlike a come bet it was never a contract,
+   so it can come back down. */
+{
+  const setup = () => { const t = C.newTable('craps'); t.point = 6; return t; };
+
+  eq(C.canAdd(C.newTable('craps'), 'comeOn:8'), 'Put bets need a point (use the Pass Line)',
+    'no put bets on the come-out');
+  let t = setup();
+  eq(C.canAdd(t, 'comeOn:8'), '', 'with a point they go straight on the number');
+  eq(C.canAdd(t, 'comeOn:7'), 'Not available', 'and only on the numbers');
+
+  // it pays like a come bet on that number, odds and all
+  t = setup();
+  C.add(t, 'comeOn:8', 1000);
+  eq(t.put['8'], 1000, 'the table notes what was put on by hand');
+  eq(C.add(t, 'comeOdds:8', 5000).ok, true, 'it takes the full five times odds');
+  eq(C.add(t, 'comeOdds:8', 100).ok, false, 'and no more than that');
+  let r = C.roll(t, 4, 4);
+  eq(r.back, 1000 + 1000 + 5000 + 6000, 'the 8 pays the flat 1:1 and the odds 6:5');
+  eq(t.bets, {}, 'and the bet is off the number');
+  eq(t.put['8'], undefined, 'nothing there was put by hand any more');
+
+  t = setup(); C.add(t, 'comeOn:8', 1000); C.add(t, 'comeOdds:8', 5000);
+  r = C.roll(t, 3, 4);
+  eq(r.back, 0, 'a seven takes the flat and the odds');
+  eq(t.bets, {}, 'leaving the number bare');
+
+  // a put can come down. a come bet that travelled cannot.
+  t = setup(); t.bets = { come: 1000 };
+  C.roll(t, 4, 4);                                  // the come bet travels to the 8
+  eq(C.canRemove(t, 'comeOn:8'), 'Come bets stay until they resolve',
+    'a travelled come bet is a contract bet');
+  C.add(t, 'comeOn:8', 2000);                       // a put on top of it
+  eq(C.amt(t, 'comeOn:8'), 3000, 'both sit on the number together');
+  eq(C.canRemove(t, 'comeOn:8'), '', 'and now there is something to take down');
+  r = C.remove(t, 'comeOn:8', 9999);
+  eq(r.removed, 2000, 'only the put part comes down');
+  eq(C.amt(t, 'comeOn:8'), 1000, 'the come bet stays');
+  eq(C.canRemove(t, 'comeOn:8'), 'Come bets stay until they resolve', 'and is a contract bet again');
+
+  // taking the whole put down takes its odds with it
+  t = setup(); C.add(t, 'comeOn:8', 1000); C.add(t, 'comeOdds:8', 5000);
+  r = C.remove(t, 'comeOn:8');
+  eq(r.removed + (r.extra || 0), 6000, 'the flat and the odds both come back');
+  eq(t.bets, {}, 'nothing left on the number');
+
+  // clearing the table leaves a contract come bet behind
+  t = setup(); t.bets = { come: 1000 };
+  C.roll(t, 4, 4);
+  C.add(t, 'comeOn:8', 2000); C.add(t, 'comeOdds:8', 10000);
+  const back = C.removeAll(t);
+  eq(back, 12000, 'the put and the odds come back');
+  eq(t.bets, { 'comeOn:8': 1000 }, 'the contract come bet stays put');
+
+  // money is never created: a put is funded, paid and settled like any bet
+  const die = () => 1 + Math.floor(Math.random() * 6);
+  for (let i = 0; i < 4000; i++) {
+    const tt = C.newTable('craps'); tt.point = 6;
+    let bank = 1000000;
+    const n = C.MODES.craps.points[Math.floor(Math.random() * 6)];
+    const a = C.add(tt, 'comeOn:' + n, 1000); bank -= a.added;
+    const o = C.add(tt, 'comeOdds:' + n, 1000 * Math.ceil(Math.random() * 5)); bank -= o.added;
+    const total = bank + C.onTable(tt);
+    const rr = C.roll(tt, die(), die());
+    bank += rr.back;
+    eq(bank + C.onTable(tt) - total, rr.net, 'a put bet conserves the money on the table');
+  }
+}
+
 /* ---- come odds, audited against an independent oracle ------------------- */
 {
   /* The unit tests above check the come-odds path by hand. This walks it

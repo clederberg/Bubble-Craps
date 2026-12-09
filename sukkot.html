@@ -251,6 +251,23 @@ body.sk{background:radial-gradient(1200px 640px at 50% -18%, #22365a 0%, #070c16
 .buyrow[disabled]{opacity:.45;cursor:not-allowed}
 .buyrow[disabled]:hover{border-color:rgba(240,196,96,.3)}
 
+/* ---- the paytable in the rules ---- */
+.rules table.pay{width:100%;border-collapse:collapse;margin:10px 0 4px;font-size:13px}
+.rules table.pay th{text-align:left;font:600 10px Oswald,sans-serif;letter-spacing:.18em;
+  text-transform:uppercase;color:rgba(240,196,96,.85);padding:0 8px 6px 0;
+  border-bottom:1px solid rgba(240,196,96,.3)}
+.rules table.pay th:not(:first-child),.rules table.pay td:not(:first-child){text-align:right;width:62px}
+.rules table.pay td{padding:5px 8px 5px 0;border-bottom:1px solid rgba(255,243,220,.08);
+  font-variant-numeric:tabular-nums;color:var(--cream)}
+.rules table.pay td.sym{display:flex;align-items:center;gap:9px;font-variant-numeric:normal}
+.rules table.pay td.sym i{flex:none;width:30px;height:30px;display:block;
+  border-radius:8px;padding:3px;background:linear-gradient(180deg,rgba(255,243,220,.1),rgba(0,0,0,.34));
+  box-shadow:inset 0 0 0 1px rgba(255,243,220,.1)}
+.rules table.pay td.sym i svg{width:100%;height:100%;display:block}
+.rules table.pay td.what{text-align:left;width:auto;color:rgba(255,243,220,.72);font-size:12px}
+.rules table.pay.feats td.sym i{box-shadow:inset 0 0 0 1px rgba(219,224,79,.45)}
+.rules table.pay.feats th:not(:first-child){text-align:left;width:auto;padding-left:9px}
+
 /* ---- sizes ---- */
 @media (min-width:1100px){.sk{--cell:96px}}
 @media (max-width:900px){.sk{--cell:68px}}

@@ -33,7 +33,7 @@ if (!S.stats) S.stats = freshStats();
   if (S.stats[k] === undefined) S.stats[k] = 0;
 });
 var askedKeepCome = false;
-var removeMode = false, offMode = false, rolling = false, L = null, hidden = {}, fresher = {}, movePoint = null;
+var removeMode = false, offMode = false, putMode = false, rolling = false, L = null, hidden = {}, fresher = {}, movePoint = null;
 
 function load() { try { var s = JSON.parse(localStorage.getItem(KEY)); return s && s.tables ? s : null; } catch (e) { return null; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
@@ -471,6 +471,7 @@ function rulesHTML() {
     + '<li><b>Come-out:</b> 7 or 11 wins Pass, 2, 3 or 12 loses. Don’t Pass wins on 2 or 3 and pushes on 12. Any other number becomes the point.</li>'
     + '<li><b>Point on:</b> roll the point before a 7 and Pass wins. A 7 first and Don’t Pass wins.</li>'
     + '<li><b>Come / Don’t Come</b> work the same way starting on the next roll, then travel to their own number. Tap the gold ODDS circle next to a traveled bet to add odds.</li>'
+    + '<li><b>Put</b> is a Come bet made straight onto a number instead of waiting a roll for it. Switch on <b>Put bet</b> and tap a number. It gives up the come-out 7 and 11, so it is only worth making for the odds behind it, which is why the table lets you take full odds on one. A put can come back down; a Come bet that travelled cannot.</li>'
     + '<li><b>Odds:</b> ' + C.MODES.craps.oddsText + ', paid at true odds. Don’t bettors can lay enough to win 6x their flat bet. Come odds are off on the come-out.</li>'
     + '<li><b>Place</b> pays 9:5 on 4/10, 7:5 on 5/9, 7:6 on 6/8. <b>Buy</b> and <b>Lay</b> pay true odds minus 5%.</li>'
     + '<li>Place, Buy and Hardways stay up after a win and are off on the come-out. Pass and Don’t Pass flats also stay up.</li>'
@@ -512,17 +513,22 @@ function render() {
   $('chips').innerHTML = CHIPS.map(function (d) { var c = d * 100; return '<button class="chip c' + d + '" data-chip="' + c + '" aria-pressed="' + (S.chip === c) + '" aria-label="$' + d + ' chip">' + chipText(c) + '</button>'; }).join('');
   $('removeMode').setAttribute('aria-pressed', removeMode);
   $('removeMode').textContent = removeMode ? 'Taking down' : 'Take down';
+  $('putMode').setAttribute('aria-pressed', putMode);
+  $('putMode').textContent = putMode ? 'Putting' : 'Put bet';
+  $('putMode').disabled = T().point === null;
+  $('putMode').title = T().point === null
+    ? 'A put bet needs a point. Before that, the Pass Line is the better version of it'
+    : 'Tap a number to put a flat bet straight on it, then back it with odds. It gives up the come-out seven, so only the odds make it worth making';
   $('keepCome').setAttribute('aria-pressed', !!S.keepCome);
   $('keepCome').textContent = S.keepCome ? 'Come bets: Stay up' : 'Come bets: Back';
   $('keepCome').title = S.keepCome
     ? 'A come bet that hits rides again in the Come box, and its odds ride with it'
     : 'A come bet that hits comes back to your bankroll, odds and all';
   $('autoOdds').setAttribute('aria-pressed', !!S.autoOdds);
-  $('autoOdds').textContent = S.autoOdds ? 'Odds: Auto' : 'Odds: By hand';
+  $('autoOdds').textContent = S.autoOdds ? 'Odds: Replace' : 'Odds: By hand';
   $('autoOdds').title = S.autoOdds
-    ? 'Come bets are backed with odds the moment they travel to a number, at '
-      + (S.oddsX ? S.oddsX + 'x' : 'full odds') + ', paid out of your bankroll'
-    : 'You put the odds up on each come bet yourself';
+    ? 'Odds you have already put up go straight back on the number when it hits, out of the win. New come bets are still yours to back'
+    : 'You put the odds back up yourself every time';
   $('offMode').setAttribute('aria-pressed', offMode);
   $('offMode').textContent = offMode ? 'Turning on/off' : 'Turn on/off';
   var w = T().working;
@@ -651,6 +657,25 @@ function clickBet(k, forceRemove) {
       : ' is back to the house default';
     return toast(C.label(k) + say);
   }
+  /* A put bet goes straight onto a number, so while this is on, anywhere in a
+     number box means that number rather than the place or buy line you landed
+     on. The odds behind it are the whole reason to make one, so the table
+     opens the odds circle right away and says so. */
+  if (putMode && !forceRemove && !removeMode && !offMode) {
+    var pn = C.parse(k).n;
+    if (pn === null || C.MODES[S.mode].points.indexOf(pn) < 0) return toast('Put bets go on the numbers');
+    var pk = 'comeOn:' + pn;
+    var c2 = Math.min(S.chip, S.bank);
+    if (c2 <= 0) return toast('Out of chips. Take bets down or tap Reset bankroll.');
+    var pa = C.add(t, pk, c2);
+    if (!pa.ok) return toast(pa.reason);
+    S.bank -= pa.added;
+    chipClick();
+    fresher[pk] = true;
+    save(); render();
+    return toast('Put ' + money(pa.added) + ' on the ' + pn + ' \u00b7 back it with odds'
+      + (pa.capped ? ' \u00b7 ' + pa.capped : ''));
+  }
   if (removeMode || forceRemove) {
     var r = C.remove(t, k, S.chip);
     if (!r.ok) return toast(r.reason);
@@ -666,7 +691,6 @@ function clickBet(k, forceRemove) {
   var a = C.add(t, k, c);
   if (!a.ok) return toast(a.reason);
   S.bank -= a.added;
-  rememberOddsMult(t, k);
   if (a.capped) toast(a.capped + ' · ' + money(a.added) + ' added');
   else if (a.added < S.chip) toast('Added your last ' + money(a.added));
   chipClick();
@@ -738,33 +762,22 @@ function sparkles(n) {
 }
 
 /* ---------------- odds that go back up on their own ----------------
-   A come bet travels to a number bare, and backing it by hand every single
-   time is the one piece of bookkeeping the table can do for you. This puts
-   the odds up the moment the bet lands, out of the bankroll, which is why a
-   number that just hit reads as the win less whatever the odds cost to
-   reinstate. It never bets more than the multiple you have been using, never
-   more than the table allows, and never more than you have. */
-function tableMult(n) { var o = C.MODES[S.mode].odds; return o[n] || 0; }
-function oddsMult(n) {
-  var want = S.oddsX || tableMult(n);
-  return Math.min(want, tableMult(n));
-}
-/* Whatever multiple you last backed a come bet at is the one it uses. */
-function rememberOddsMult(t, k) {
-  if (!/^comeOdds:/.test(k)) return;
-  var n = +k.split(':')[1], flat = C.amt(t, 'comeOn:' + n);
-  if (!flat) return;
-  var x = C.amt(t, k) / flat;
-  if (x > 0) { S.oddsX = Math.min(Math.round(x * 100) / 100, tableMult(n)); }
-}
-function autoOdds() {
-  if (!S.autoOdds) return null;
+   This replaces odds, it never starts them. A come bet that travels to a
+   number for the first time is yours to back or not; the table does not spend
+   your money on a bet you have not backed yourself. But once you have put odds
+   up and the number comes through, putting the same odds back on that number
+   by hand every time is bookkeeping, so the table does it: you are paid the
+   win less whatever the odds cost to reinstate. */
+function autoOdds(res, prev) {
+  if (!S.autoOdds || !res) return null;
   var t = T(), spent = 0, nums = [], short = false;
-  C.MODES[S.mode].points.forEach(function (n) {
-    var flat = C.amt(t, 'comeOn:' + n);
-    if (!flat) return;
-    var k = 'comeOdds:' + n;
-    var want = Math.min(Math.round(flat * oddsMult(n)), C.maxFor(t, k)) - C.amt(t, k);
+  res.ev.forEach(function (e) {
+    if (e.r !== 'win' || !/^comeOdds:/.test(e.k)) return;
+    var n = +e.k.split(':')[1], k = 'comeOdds:' + n;
+    /* only if something is still sitting on that number to back */
+    if (!C.amt(t, 'comeOn:' + n)) return;
+    var was = prev[k] || 0;
+    var want = Math.min(was, C.maxFor(t, k)) - C.amt(t, k);
     if (want <= 0) return;
     var room = Math.min(want, S.bank - spent);
     if (room < want) short = true;
@@ -822,7 +835,7 @@ function doRoll() {
   if (rolling) return;
   rolling = true;
   closeBets(); closeMove();
-  if (removeMode || offMode) { removeMode = false; offMode = false; render(); }
+  if (removeMode || offMode || putMode) { removeMode = false; offMode = false; putMode = false; render(); }
   $('roll').disabled = true;
   ac(); unlockVoice();
   var d1 = rnd(), d2 = rnd();
@@ -834,7 +847,7 @@ function doRoll() {
     S.bank += res.back;
     /* after the bets have been settled and the come bet has travelled, so a
        number that just came through is backed again on the same roll */
-    var auto = autoOdds();
+    var auto = autoOdds(res, prev);
     var st = S.stats;
     st.n++; st.totals[res.s]++; st.faces[d1]++; st.faces[d2]++;
     if (res.net > st.best) st.best = res.net;
@@ -856,7 +869,7 @@ function doRoll() {
       toast('Odds back up on ' + res.oddsBack.n + ' · ' + money(res.oddsBack.amount)
         + (res.oddsBack.refund ? ' · ' + money(res.oddsBack.refund) + ' over the limit returned' : ''));
     } else if (auto) {
-      toast('Odds on ' + auto.nums.join(' and ') + ' · ' + money(auto.spent)
+      toast('Odds back on ' + auto.nums.join(' and ') + ' · ' + money(auto.spent)
         + (auto.short ? ' · all your bankroll would cover' : ''));
     }
     if (!res.handOver && C.MILESTONES.indexOf(res.hand) >= 0) hype(res.hand);
@@ -897,7 +910,13 @@ document.querySelector('.tabs').addEventListener('click', function (e) {
   var b = e.target.closest('[data-mode]'); if (!b || rolling) return;
   S.mode = b.dataset.mode; removeMode = false; closeBets(); save(); render();
 });
-$('removeMode').addEventListener('click', function () { removeMode = !removeMode; if (removeMode) offMode = false; render(); });
+$('removeMode').addEventListener('click', function () { removeMode = !removeMode; if (removeMode) { offMode = false; putMode = false; } render(); });
+$('putMode').addEventListener('click', function () {
+  putMode = !putMode;
+  if (putMode) { offMode = false; removeMode = false; }
+  render();
+  if (putMode) toast('Tap a number to put a bet on it');
+});
 $('repeat').addEventListener('click', repeatLayout);
 window.__hype = hype;   // so the test harness can look at the reaction without a 25-roll hand
 $('statsBtn').addEventListener('click', openStats);
@@ -907,13 +926,12 @@ $('keepNo').addEventListener('click', function () { setKeepCome(false); });
 $('keepCome').addEventListener('click', function () { setKeepCome(!S.keepCome); });
 $('autoOdds').addEventListener('click', function () {
   S.autoOdds = !S.autoOdds;
-  var auto = S.autoOdds ? autoOdds() : null;
   save(); render();
   toast(S.autoOdds
-    ? 'Come bets get their odds automatically' + (auto ? ' · ' + money(auto.spent) + ' up now' : '')
-    : 'Put the odds up yourself');
+    ? 'Odds go back up on their own once a number you have backed comes through'
+    : 'Put the odds back up yourself');
 });
-$('offMode').addEventListener('click', function () { offMode = !offMode; if (offMode) removeMode = false; render(); });
+$('offMode').addEventListener('click', function () { offMode = !offMode; if (offMode) { removeMode = false; putMode = false; } render(); });
 $('workMode').addEventListener('click', function () {
   var t = T();
   t.working = !t.working;

@@ -646,12 +646,26 @@
   function rules() {
     var d = $('rules');
     if (!d) return;
-    var rowsFor = function (t) {
+    /* The paytable reads off the glass, so it shows what you are looking for
+       rather than the word for it. */
+    var rowsFor = function () {
       return K.SYMS.map(function (s) {
-        return '<tr><td>' + s + '</td><td>' + K.PAYS[s][3] + '</td><td>' + K.PAYS[s][4]
+        return '<tr><td class="sym"><i>' + art(s) + '</i>' + C.esc(NAME[s] || s) + '</td>'
+          + '<td>' + K.PAYS[s][3] + '</td><td>' + K.PAYS[s][4]
           + '</td><td>' + K.PAYS[s][5] + '</td></tr>';
       }).join('');
     };
+    /* the four that do not pay a line, and what each one is for */
+    var FEATS = [
+      [K.WILD, 'Wind', 'Stands in for any of the harvest, never for the lulav, the etrog or the pitom'],
+      [K.BUILD, 'Lulav', 'Six of them build the street'],
+      [K.SAW, 'Etrog', 'Three of them spin the wheel'],
+      [K.GOLD, 'Pitom etrog', 'Turns the wheel into both wheels, and the sukkah into six rows']
+    ];
+    var featRows = FEATS.map(function (f) {
+      return '<tr><td class="sym"><i>' + art(f[0]) + '</i>' + C.esc(f[1]) + '</td>'
+        + '<td colspan="3" class="what">' + C.esc(f[2]) + '</td></tr>';
+    }).join('');
     C.setHTML(d, '<summary>How it pays</summary>'
       + '<p>Five reels, 243 ways. A symbol pays when it is on reel one and every reel after it, '
       + 'as many times over as there are ways to pick one from each. The wind stands in for anything '
@@ -671,6 +685,8 @@
       + 'often simply sits on more of them. What it lands on is drawn on the game\'s own schedule '
       + 'rather than by counting segments, so the face is not the odds.</p>'
       + '<table class="pay"><tr><th>Symbol</th><th>3</th><th>4</th><th>5</th></tr>' + rowsFor() + '</table>'
+      + '<table class="pay feats"><tr><th>Symbol</th><th colspan="3">What it does</th></tr>'
+      + featRows + '</table>'
       + '<p class="note">Pays are multiples of a twenty-fifth of the total bet, times the ways. '
       + 'Everything in a night is a multiple of the whole bet. Play money only.</p>');
   }

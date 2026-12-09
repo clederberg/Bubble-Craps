@@ -90,7 +90,7 @@
     return Math.round(HAND_ODDS[200] / Math.pow(0.862474, n - 200));
   }
 
-  function newTable(mode) { return { mode: mode, point: null, bets: {}, atsHits: [], rolls: [], working: false, off: {}, on: {}, hand: 0, comeOddsHeld: 0, comeOddsState: null }; }
+  function newTable(mode) { return { mode: mode, point: null, bets: {}, atsHits: [], rolls: [], working: false, off: {}, on: {}, hand: 0, comeOddsHeld: 0, comeOddsState: null, put: {} }; }
 
   /* Is this bet live on the next roll?
      Every place, buy, lay, hardway and come-odds bet carries its own setting:
@@ -157,7 +157,13 @@
       case 'field': return '';
       case 'prop': return PROPS[p.arg] ? '' : 'Not available';
       case 'ats': if (!ATS[p.arg]) return 'Not available'; return t.atsHits.length ? 'Small / Tall / All open again after the next 7' : '';
-      case 'comeOn': case 'dcOn': return 'Come bets travel here on their own';
+      /* A put bet: the same wager a come bet becomes once it has travelled,
+         made directly on the number instead of waiting a roll for it. It gives
+         up the come-out seven and eleven, which is why nobody makes one without
+         backing it with odds, and why the table lets you. */
+      case 'comeOn': return on ? (m.points.indexOf(p.n) >= 0 ? '' : 'Not available')
+        : 'Put bets need a point (use the Pass Line)';
+      case 'dcOn': return 'Don\'t Come bets travel here on their own';
     }
     return 'Unknown bet';
   }
@@ -178,7 +184,7 @@
   function maxFor(t, k) {
     var p = parse(k);
     switch (p.type) {
-      case 'pass': case 'dp': case 'come': case 'dc': return LIMITS.line;
+      case 'pass': case 'dp': case 'come': case 'dc': case 'comeOn': return LIMITS.line;
       case 'place': case 'buy': return LIMITS.place;
       case 'field': return LIMITS.field;
       case 'hard': return LIMITS.hard;
@@ -203,19 +209,29 @@
     return m === Infinity ? 'Not enough in your bankroll' : 'Max on ' + label(k) + ' is ' + dollars(m);
   }
   function add(t, k, c) {
+    var p0 = parse(k);
     var r = canAdd(t, k);
     if (r) return { ok: false, reason: r };
     var room = maxFor(t, k) - amt(t, k);
     var a = Math.min(c, room);
     if (a <= 0) return { ok: false, reason: limitText(t, k) };
     t.bets[k] = amt(t, k) + a;
+    /* A come bet that travelled and a put bet made by hand sit on the number
+       together, so the table keeps track of how much of it is yours to take
+       back down. */
+    if (p0.type === 'comeOn') { if (!t.put) t.put = {}; t.put[p0.n] = (t.put[p0.n] || 0) + a; }
     return { ok: true, added: a, capped: a < c ? limitText(t, k) : '' };
   }
   function canRemove(t, k) {
     var p = parse(k);
     if (!amt(t, k)) return 'Nothing to take down';
     if (p.type === 'pass' && t.point !== null) return 'Pass Line is a contract bet once a point is set';
-    if (p.type === 'comeOn' || p.type === 'dcOn') return 'Come bets stay until they resolve';
+    /* A come bet that travelled is a contract bet. A put bet never was one,
+       so what was put on by hand can come off by hand. */
+    if (p.type === 'comeOn') {
+      return (t.put && t.put[p.n]) ? '' : 'Come bets stay until they resolve';
+    }
+    if (p.type === 'dcOn') return 'Come bets stay until they resolve';
     if (p.type === 'ats' && t.atsHits.length) return 'Small / Tall / All stay until they resolve';
     return '';
   }
@@ -223,11 +239,18 @@
     var r = canRemove(t, k);
     if (r) return { ok: false, reason: r };
     var a = Math.min(c === undefined ? Infinity : c, amt(t, k));
+    if (parse(k).type === 'comeOn') a = Math.min(a, (t.put && t.put[parse(k).n]) || 0);
+    if (a <= 0) return { ok: false, reason: 'Come bets stay until they resolve' };
     t.bets[k] -= a;
     if (!t.bets[k]) delete t.bets[k];
     // removing a flat bet takes its odds with it
     var extra = 0, p = parse(k);
+    if (p.type === 'comeOn' && t.put) {
+      t.put[p.n] -= a;
+      if (t.put[p.n] <= 0) delete t.put[p.n];
+    }
     var pair = { pass: 'passOdds', dp: 'dpOdds' }[p.type];
+    if (p.type === 'comeOn') pair = 'comeOdds:' + p.n;
     if (pair && !t.bets[k] && t.bets[pair]) { extra = t.bets[pair]; delete t.bets[pair]; }
     if (!t.bets[k]) { if (t.off) delete t.off[k]; if (t.on) delete t.on[k]; }
     return { ok: true, removed: a + extra };
@@ -248,11 +271,26 @@
   }
   function removeAll(t) {
     var back = 0;
-    Object.keys(t.bets).forEach(function (k) { if (!canRemove(t, k)) { back += t.bets[k]; delete t.bets[k]; if (t.off) delete t.off[k]; if (t.on) delete t.on[k]; } });
+    Object.keys(t.bets).forEach(function (k) {
+      if (canRemove(t, k)) return;
+      /* A number can be carrying a come bet that travelled and a put bet made
+         by hand at the same time. Only the put part is yours to clear. */
+      if (parse(k).type === 'comeOn') {
+        var r = remove(t, k);
+        if (r.ok) back += r.removed;
+        return;
+      }
+      back += t.bets[k]; delete t.bets[k];
+      if (t.off) delete t.off[k]; if (t.on) delete t.on[k];
+    });
     // odds orphaned by a removed flat bet are returned as well
     ['passOdds', 'dpOdds'].forEach(function (k) {
       var flat = k === 'passOdds' ? 'pass' : 'dp';
       if (t.bets[k] && !t.bets[flat]) { back += t.bets[k]; delete t.bets[k]; }
+    });
+    MODES[t.mode].points.forEach(function (n) {
+      var k = 'comeOdds:' + n;
+      if (t.bets[k] && !t.bets['comeOn:' + n]) { back += t.bets[k]; delete t.bets[k]; }
     });
     return back;
   }
@@ -342,6 +380,7 @@
     // Come / Don't Come bets already sitting on numbers
     m.points.forEach(function (n) {
       var ck = 'comeOn:' + n, co = 'comeOdds:' + n, dk = 'dcOn:' + n, dO = 'dcOdds:' + n;
+      if (has(ck) && (s === n || s === 7) && t.put) delete t.put[n];
       if (has(ck)) {
         if (s === n) {
           /* Keep it up: the flat rides again in the Come box instead of coming
